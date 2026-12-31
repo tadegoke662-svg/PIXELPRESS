@@ -2,6 +2,7 @@ package com.jomiloju.pixelpress
 
 import android.app.Application
 import android.content.ContentValues
+import android.media.MediaCodecInfo
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -76,10 +77,24 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
                 val info = withContext(Dispatchers.IO) { readInfo(uri) }
                 transform(uri, info, temp)
                 progress = null
-                status = "Saving..."
+
                 val size = temp.length()
-                withContext(Dispatchers.IO) { save(temp) }
-                status = "Saved to gallery (%.1f MB)".format(size / 1_048_576.0)
+                val original = withContext(Dispatchers.IO) { originalSize(uri) }
+                if (original > 0 && size >= original) {
+                    status = "Already well compressed, kept the original"
+                    return@launch
+                }
+
+                status = "Saving..."
+                save(temp)
+                status = if (original > 0) {
+                    "Saved: %.2f MB → %.2f MB".format(
+                        original / 1_048_576.0,
+                        size / 1_048_576.0
+                    )
+                } else {
+                    "Saved to gallery (%.2f MB)".format(size / 1_048_576.0)
+                }
             } catch (e: CancellationException) {
                 status = "Cancelled"
                 throw e
@@ -92,6 +107,11 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    private fun originalSize(uri: Uri): Long =
+        getApplication<Application>().contentResolver
+            .openAssetFileDescriptor(uri, "r")
+            ?.use { it.length } ?: -1L
 
     private fun readInfo(uri: Uri): Info {
         val r = MediaMetadataRetriever()
@@ -110,14 +130,18 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun transform(uri: Uri, info: Info, output: File) {
-                val target = if (info.bitrate > 0)
+        val context = getApplication<Application>()
+        val target = if (info.bitrate > 0)
             minOf(info.bitrate / 2, maxOf(600_000, info.bitrate / 6), 2_000_000)
         else 800_000
 
+        val settings = VideoEncoderSettings.Builder()
+            .setBitrate(target)
+            .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            .build()
+
         val encoder = DefaultEncoderFactory.Builder(context)
-            .setRequestedVideoEncoderSettings(
-                VideoEncoderSettings.Builder().setBitrate(target).build()
-            )
+            .setRequestedVideoEncoderSettings(settings)
             .build()
 
         // Shrink so the shorter side is at most 720p
@@ -131,7 +155,7 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
             .build()
 
         val transformer = Transformer.Builder(context)
-            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .setVideoMimeType(MimeTypes.VIDEO_H265)
             .setEncoderFactory(encoder)
             .build()
 
