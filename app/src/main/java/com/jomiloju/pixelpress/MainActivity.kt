@@ -1,4 +1,3 @@
-
 package com.jomiloju.pixelpress
 
 import android.Manifest
