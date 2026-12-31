@@ -110,9 +110,9 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun transform(uri: Uri, info: Info, output: File) {
-        val context = getApplication<Application>()
-        val target = if (info.bitrate > 0)
-            minOf(2_000_000, (info.bitrate * 0.7).toInt()) else 2_000_000
+                val target = if (info.bitrate > 0)
+            minOf(info.bitrate / 2, maxOf(600_000, info.bitrate / 6), 2_000_000)
+        else 800_000
 
         val encoder = DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(
