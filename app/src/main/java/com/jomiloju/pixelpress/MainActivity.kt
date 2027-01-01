@@ -1,6 +1,17 @@
 package com.jomiloju.pixelpress
 
 import android.Manifest
+import android.graphics.Color
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -33,6 +44,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         setContent {
             PixelPressApp(compressor)
         }
@@ -43,11 +58,16 @@ class MainActivity : ComponentActivity() {
 fun PixelPressApp(vm: CompressViewModel) {
     val context = LocalContext.current
     val view = LocalView.current
+    val history by vm.history.collectAsStateWithLifecycle(emptyList())
+    var showCompress by rememberSaveable { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) vm.select(uri)
+        if (uri != null) {
+            vm.select(uri)
+            showCompress = true
+        }
     }
 
     val permission = rememberLauncherForActivityResult(
@@ -62,82 +82,91 @@ fun PixelPressApp(vm: CompressViewModel) {
         onDispose { view.keepScreenOn = false }
     }
 
-    MaterialTheme {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    "PIXELPRESS",
-                    style = MaterialTheme.typography.headlineLarge
-                )
+    val selectVideo = {
+        picker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+        )
+    }
 
-                Text(
-                    "Your videos. Your quality. Your control.",
-                    modifier = Modifier.padding(top = 12.dp)
-                )
+    // vm.videoUri is lost if Android kills the process, so check it too.
+    val compressing = vm.busy || (showCompress && vm.videoUri != null)
+    BackHandler(enabled = compressing && !vm.busy) { showCompress = false }
 
-                Button(
-                    onClick = {
-                        picker.launch(
-                            PickVisualMediaRequest(
-                                ActivityResultContracts.PickVisualMedia.VideoOnly
-                            )
+    PixelPressTheme {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.safeDrawingPadding()) {
+                if (!compressing) {
+                    HomeScreen(history, selectVideo, vm::clearHistory)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            "PIXELPRESS",
+                            style = MaterialTheme.typography.headlineLarge
                         )
-                    },
-                    enabled = !vm.busy,
-                    modifier = Modifier.padding(top = 24.dp)
-                ) {
-                    Text("Select Video")
-                }
 
-                if (vm.videoUri != null && !vm.busy) {
-                    Button(
-                        onClick = {
-                            val write =
-                                Manifest.permission.WRITE_EXTERNAL_STORAGE
+                        Text(
+                            "Your videos. Your quality. Your control.",
+                            modifier = Modifier.padding(top = 12.dp)
+                        )
 
-                            if (
-                                Build.VERSION.SDK_INT in 23..28 &&
-                                context.checkSelfPermission(write) !=
-                                PackageManager.PERMISSION_GRANTED
+                        Button(
+                            onClick = {
+                                selectVideo()
+                            },
+                            enabled = !vm.busy,
+                            modifier = Modifier.padding(top = 24.dp)
+                        ) {
+                            Text("Select Video")
+                        }
+
+                        if (vm.videoUri != null && !vm.busy) {
+                            Button(
+                                onClick = {
+                                    val write =
+                                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+
+                                    if (
+                                        Build.VERSION.SDK_INT in 23..28 &&
+                                        context.checkSelfPermission(write) !=
+                                        PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        permission.launch(write)
+                                    } else {
+                                        vm.compress()
+                                    }
+                                }
                             ) {
-                                permission.launch(write)
-                            } else {
-                                vm.compress()
+                                Text("Compress")
                             }
                         }
-                    ) {
-                        Text("Compress")
-                    }
-                }
 
-                Text(
-                    vm.status,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-
-                if (vm.busy) {
-                    val percent = vm.progress
-
-                    if (percent != null) {
-                        LinearProgressIndicator(
-                            progress = { percent / 100f }
+                        Text(
+                            vm.status,
+                            modifier = Modifier.padding(vertical = 12.dp)
                         )
-                        Text("$percent%")
-                    } else {
-                        LinearProgressIndicator()
-                    }
 
-                    OutlinedButton(onClick = { vm.cancel() }) {
-                        Text("Cancel")
+                        if (vm.busy) {
+                            val percent = vm.progress
+
+                            if (percent != null) {
+                                LinearProgressIndicator(
+                                    progress = { percent / 100f }
+                                )
+                                Text("$percent%")
+                            } else {
+                                LinearProgressIndicator()
+                            }
+
+                            OutlinedButton(onClick = { vm.cancel() }) {
+                                Text("Cancel")
+                            }
+                        }
                     }
                 }
             }

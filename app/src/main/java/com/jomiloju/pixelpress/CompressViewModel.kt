@@ -48,6 +48,13 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
 
     private var job: Job? = null
 
+    private val dao = HistoryDatabase.get(app).dao()
+    val history = dao.all()
+
+    fun clearHistory() {
+        viewModelScope.launch { dao.clear() }
+    }
+
     private class Info(val width: Int, val height: Int, val bitrate: Int)
 
     fun select(uri: Uri) {
@@ -86,7 +93,19 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 status = "Saving..."
-                save(temp)
+                val saved = save(temp)
+                // A history failure must not turn a saved video into an error.
+                if (original > 0) runCatching {
+                    dao.insert(
+                        HistoryItem(
+                            name = withContext(Dispatchers.IO) { displayName(uri) },
+                            outputUri = saved.toString(),
+                            originalBytes = original,
+                            compressedBytes = size,
+                            createdAt = System.currentTimeMillis()
+                        )
+                    )
+                }
                 status = if (original > 0) {
                     "Saved: %.2f MB → %.2f MB".format(
                         original / 1_048_576.0,
@@ -107,6 +126,12 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    private fun displayName(uri: Uri): String =
+        getApplication<Application>().contentResolver
+            .query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            ?: "Video"
 
     private fun originalSize(uri: Uri): Long =
         getApplication<Application>().contentResolver
@@ -207,6 +232,7 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
             val out = resolver.openOutputStream(target) ?: error("Couldn't save the video")
             out.use { stream -> file.inputStream().use { it.copyTo(stream) } }
             ensureActive()
+            target
         } catch (e: Exception) {
             resolver.delete(target, null, null)
             throw e
